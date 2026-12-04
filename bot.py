@@ -43,9 +43,12 @@ SECRET_KEY = os.environ.get("SECRET_KEY") or BOT_TOKEN
 
 WELCOME_TEXT = os.environ.get(
     "WELCOME_TEXT",
-    "👋 Hi! Send me any message and it will be delivered to the admins "
-    "anonymously — they will never see your name or username.\n\n"
-    "When they answer, the reply will appear right here.",
+    "ሰላም፣ እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በሰላም መጡ!/n "
+    "እርሶም እንድንመካከርበትና እንድንደጋገፍበት የምትፈልጉትን ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ሀሳብ፣ ጥያቄና ጭንቀት እዚህ ጋ ያጋሩን። ለተነሱት ሀሳቦችና ጥያቄዎች በዚሁ ቦት በኩል ምላሽ ከመምህራኖች፣ ከስነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጠይቀን የምንሰጥ ይሆናል።\n\n"
+    "🔒 የላኪው ማንነት በቦቱ አስተዳዳሪ ጭምር አይታወቅም (Anonymously)! በዚህ መስመር የሚልኩት ሀሳብ ሙሉ በሙሉ ምሥጢራዊነቱ የተጠበቀ ነው።/n/n"
+    "💬 ምናልባትም ሀሳቡን በቀጥታ (በአካል ወይም በግል አካውንት) ማውራትና መመካከር ከፈለጉ፦/n"
+    "@Bethys0525 (ቤተልሔም)/n
+    "@zelalem37 (ዘላለም) ማናገር ይችላሉ።",
 )
 
 # hidden link prefix that carries the encrypted sender id
@@ -150,7 +153,9 @@ async def from_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.warning("Could not deliver to admin %s: %s", admin_id, e)
 
     if delivered:
-        await msg.reply_text("✅ Sent anonymously. You'll get the reply here.")
+        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል! 
+     ከመምህራኖቻችን፣ ከሥነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጋር በመመካከር በዚሁ ቦት አማካኝነት ምላሽ እናደርስዎታለን።/n/n" 
+     "✍️ ተጨማሪ ማስታወሻ፦ የምታስታውሱት ወይም የሚጨምሩት ተጨማሪ ሐሳብ፣ ዝርዝር ነገር ወይም ጥያቄ ካለ አሁንም ቢሆን በዚሁ ቦት ላይ መላክ ይችላሉ፤ አብረን አያይዘን የምንይዘው ይሆናል።")
     else:
         await msg.reply_text("❌ Sorry, the message couldn't be delivered. Try again later.")
 
@@ -183,7 +188,7 @@ async def from_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await msg.reply_text(f"❌ Couldn't send the reply: {e.message}")
         return
 
-    await msg.reply_text("✅ Reply sent.")
+    await msg.reply_text("መልእክቱ ተልኳል")
 
     # let the other admin(s) know it's been answered, so nobody answers twice
     token = encrypt_user_id(user_id)
