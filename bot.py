@@ -153,7 +153,7 @@ async def from_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.warning("Could not deliver to admin %s: %s", admin_id, e)
 
     if delivered:
-        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል! 
+        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል!/n/n" 
      "ከመምህራኖቻችን፣ ከሥነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጋር በመመካከር በዚሁ ቦት አማካኝነት ምላሽ እናደርስዎታለን።/n/n" 
      "✍️ ተጨማሪ ማስታወሻ፦ የምታስታውሱት ወይም የሚጨምሩት ተጨማሪ ሐሳብ፣ ዝርዝር ነገር ወይም ጥያቄ ካለ አሁንም ቢሆን በዚሁ ቦት ላይ መላክ ይችላሉ፤ አብረን አያይዘን የምንይዘው ይሆናል።")
     else:
