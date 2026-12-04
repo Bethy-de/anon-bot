@@ -43,11 +43,11 @@ SECRET_KEY = os.environ.get("SECRET_KEY") or BOT_TOKEN
 
 WELCOME_TEXT = os.environ.get(
     "WELCOME_TEXT",
-    "ሰላም፣ እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በሰላም መጡ!/n "
-    "እርሶም እንድንመካከርበትና እንድንደጋገፍበት የምትፈልጉትን ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ሀሳብ፣ ጥያቄና ጭንቀት እዚህ ጋ ያጋሩን። ለተነሱት ሀሳቦችና ጥያቄዎች በዚሁ ቦት በኩል ምላሽ ከመምህራኖች፣ ከስነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጠይቀን የምንሰጥ ይሆናል።\n\n"
-    "🔒 የላኪው ማንነት በቦቱ አስተዳዳሪ ጭምር አይታወቅም (Anonymously)! በዚህ መስመር የሚልኩት ሀሳብ ሙሉ በሙሉ ምሥጢራዊነቱ የተጠበቀ ነው።/n/n"
-    "💬 ምናልባትም ሀሳቡን በቀጥታ (በአካል ወይም በግል አካውንት) ማውራትና መመካከር ከፈለጉ፦/n"
-    "@Bethys0525 (ቤተልሔም)/n"
+    "ሰላም፣ እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በሰላም መጡ! "
+    "እርሶም እንድንመካከርበትና እንድንደጋገፍበት የምትፈልጉትን ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ሀሳብ፣ ጥያቄና ጭንቀት እዚህ ጋ ያጋሩን። ለተነሱት ሀሳቦችና ጥያቄዎች በዚሁ ቦት በኩል ምላሽ ከመምህራኖች፣ ከስነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጠይቀን የምንሰጥ ይሆናል።"
+    "🔒 የላኪው ማንነት በቦቱ አስተዳዳሪ ጭምር አይታወቅም (Anonymously)! በዚህ መስመር የሚልኩት ሀሳብ ሙሉ በሙሉ ምሥጢራዊነቱ የተጠበቀ ነው።"
+    "💬 ምናልባትም ሀሳቡን በቀጥታ (በአካል ወይም በግል አካውንት) ማውራትና መመካከር ከፈለጉ፦"
+    "@Bethys0525 (ቤተልሔም)"
     "@zelalem37 (ዘላለም) ማናገር ይችላሉ።",
 )
 
@@ -142,7 +142,7 @@ async def from_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     token = encrypt_user_id(update.effective_user.id)
-    header = f'<a href="{LINK_PREFIX}{token}">📩 New anonymous message</a>'
+    header = f'<a href="{LINK_PREFIX}{token}">አዲስ መልእክት</a>'
 
     delivered = 0
     for admin_id in ADMIN_IDS:
@@ -153,8 +153,8 @@ async def from_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.warning("Could not deliver to admin %s: %s", admin_id, e)
 
     if delivered:
-        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል!/n/n" 
-     "ከመምህራኖቻችን፣ ከሥነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጋር በመመካከር በዚሁ ቦት አማካኝነት ምላሽ እናደርስዎታለን።/n/n" 
+        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል!" 
+     "ከመምህራኖቻችን፣ ከሥነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጋር በመመካከር በዚሁ ቦት አማካኝነት ምላሽ እናደርስዎታለን።" 
      "✍️ ተጨማሪ ማስታወሻ፦ የምታስታውሱት ወይም የሚጨምሩት ተጨማሪ ሐሳብ፣ ዝርዝር ነገር ወይም ጥያቄ ካለ አሁንም ቢሆን በዚሁ ቦት ላይ መላክ ይችላሉ፤ አብረን አያይዘን የምንይዘው ይሆናል።")
     else:
         await msg.reply_text("❌ Sorry, the message couldn't be delivered. Try again later.")
