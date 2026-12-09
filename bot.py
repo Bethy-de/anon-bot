@@ -316,7 +316,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not rows:
             return await show(
                 update, T_NONE,
-                kb([Btn("📝 አዲስ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ዋና ምናሌ", callback_data="home")]),
+                kb([Btn("📝 አዲስ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ዋና ማውጫ", callback_data="home")]),
             )
         answered = [r for r in rows if r["status"] == "answered"]
         if not answered:
