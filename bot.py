@@ -40,38 +40,21 @@ if PG:
 # ---------------------------------------------------------------- texts
 T_WELCOME = (
     "ሰላም! እንኳን ወደ ቤተ በርናባስ ቦት (ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል ) በደህና መጡ!\n\n"
-
-"የምክክር እና አቅም ማጎልበቻ ክፍል\n"
-
-"ሰላም! እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በደህና መጡ!\n"
-
-"እኛ ለመስማት፣ ለመረዳት እና አብረን መፍትሔ ለመፈለግ እዚህ ነን።\n"
-
-"በተማሪነት ሕይወታችን ውስጥ የሚያጋጥሙንን የተለያዩ ፈተናዎች፣ ጥያቄዎችና ጭንቀቶች ብቻችንን መሸከም አያስፈልገንም።\n"
-
-"እርስዎም ማንኛውንም የሚከተሉትን ጉዳዮች ከእኛ ጋር ማጋራት ይችላሉ፦\n"
-
-"🧠 የስነ-ልቦና ጉዳዮች – ጭንቀት፣ ውጥረት፣ ተስፋ መቁረጥ፣ የግል ችግሮችና ሌሎችም።\n"
-
-"📚 የትምህርት ጉዳዮች – የትምህርት ተግዳሮቶች፣ የጊዜ አጠቃቀም፣ የሙያ ምርጫና የወደፊት እቅዶች።\n"
-
-"✝️ መንፈሳዊ ጉዳዮች – የእምነት ጥያቄዎች፣ የመንፈሳዊ ሕይወት ተግዳሮቶችና ሌሎች ጉዳዮች።\n"
-
-"💬 ሌሎች ጉዳዮች – ማውራት፣ መመካከር ወይም ሀሳብ ማጋራት የሚፈልጉበት ማንኛውም ጉዳይ።\n"
-
-"እንዴት እንረዳዎታለን?\n"
-
-"የሚፈልጉትን ጉዳይ በዚህ ቦት በኩል ያጋሩን። ለጥያቄዎ ተገቢውን ምላሽ ከመምህራን፣ ከስነ-ልቦና ባለሙያዎችና ከመንፈሳዊ አማካሪዎች በማማከር እንዲደርስዎ እናደርጋለን።\n"
-
-"🔒 ምሥጢራዊነትዎ የተጠበቀ ነው!\n"
-
-"ጉዳይዎ ያለ ፈቃድዎ ለሌሎች እንዳይጋራ ጥንቃቄ ይደረጋል። ማንነትዎን ለምክክር ሰጪዎች ሳይገልጹ ጥያቄዎን ማቅረብ ይችላሉ።\n"
-
-"🤝 በቀጥታ ማውራት ከፈለጉ፦\n"
-
-"- ቤተልሔም – @Bethys0525\n"
-"- ዘላለም – @zelalem37\n\n"
-    "እዚህ ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ጥያቄዎንና ጭንቀትዎን በምሥጢር ማጋራት ይችላሉ።"
+    "እኛ ለመስማት፣ ለመረዳት እና አብረን መፍትሔ ለመፈለግ እዚህ ነን።\n"
+    "በተማሪነት ሕይወታችን ውስጥ የሚያጋጥሙንን የተለያዩ ፈተናዎች፣ ጥያቄዎችና ጭንቀቶች ብቻችንን መሸከም አያስፈልገንም።\n"
+    "እርስዎም ማንኛውንም የሚከተሉትን ጉዳዮች ከእኛ ጋር ማጋራት ይችላሉ፦\n"
+    "🧠 የስነ-ልቦና ጉዳዮች – ጭንቀት፣ ውጥረት፣ ተስፋ መቁረጥ፣ የግል ችግሮችና ሌሎችም።\n"
+    "📚 የትምህርት ጉዳዮች – የትምህርት ተግዳሮቶች፣ የጊዜ አጠቃቀም፣ የሙያ ምርጫና የወደፊት እቅዶች።\n"
+    "✝️ መንፈሳዊ ጉዳዮች – የእምነት ጥያቄዎች፣ የመንፈሳዊ ሕይወት ተግዳሮቶችና ሌሎች ጉዳዮች።\n"
+    "💬 ሌሎች ጉዳዮች – ማውራት፣ መመካከር ወይም ሀሳብ ማጋራት የሚፈልጉበት ማንኛውም ጉዳይ።\n"
+    "እንዴት እንረዳዎታለን?\n"
+    "የሚፈልጉትን ጉዳይ በዚህ ቦት በኩል ያጋሩን። ለጥያቄዎ ተገቢውን ምላሽ ከመምህራን፣ ከስነ-ልቦና ባለሙያዎችና ከመንፈሳዊ አማካሪዎች በማማከር እንዲደርስዎ እናደርጋለን።\n"
+    "🔒 ምሥጢራዊነትዎ የተጠበቀ ነው!\n"
+    "ጉዳይዎ ያለ ፈቃድዎ ለሌሎች እንዳይጋራ ጥንቃቄ ይደረጋል። ማንነትዎን ለምክክር ሰጪዎች ሳይገልጹ ጥያቄዎን ማቅረብ ይችላሉ።\n"
+    "🤝 በቀጥታ ማውራት ከፈለጉ፦\n"
+     "ቤተልሔም – @Bethys0525\n"
+    "ዘላለም – @zelalem37"
+   
 )
 T_ASK = "እባክዎ ሊያጋሩን የሚፈልጉትን ጥያቄ፣ ችግር ወይም ሀሳብ በዝርዝር ይጻፉ።"
 T_CONFIRM = "መልዕክብዎን መላክ ይፈልጋሉ?"
@@ -198,7 +181,7 @@ async def go_home(update, context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reset_state(context)
     await update.effective_message.reply_text(T_WELCOME)
-    await update.effective_message.reply_text("Main Menu፦", reply_markup=main_menu())
+    await update.effective_message.reply_text("Main Menu", reply_markup=main_menu())
 
 
 async def save_admin_response(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int, text: str):
@@ -358,6 +341,15 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not r:
             return await go_home(update, context)
         run("UPDATE cases SET feedback=? WHERE id=?", (kind, cid))
+        fb_labels = {"good": "👍 ጠቃሚ ነበር", "bad": "👎 በቂ አልነበረም", "more": "💬 ተጨማሪ ምክክር እፈልጋለሁ"}
+        for admin in ADMIN_IDS:  # show the rating on the admin side
+            try:
+                await context.bot.send_message(
+                    admin,
+                    f"📊 Feedback for #{cid_fmt(cid)} ({CATEGORIES[r['category']][1]}):\n{fb_labels[kind]}",
+                )
+            except Exception as e:
+                log.warning("could not notify admin %s: %s", admin, e)
         if kind == "more":
             ud.clear()
             ud.update(cat=r["category"], state="awaiting_text", follow_up=cid)
