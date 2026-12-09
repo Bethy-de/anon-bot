@@ -198,7 +198,7 @@ async def go_home(update, context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reset_state(context)
     await update.effective_message.reply_text(T_WELCOME)
-    await update.effective_message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+    await update.effective_message.reply_text("Main Menu፦", reply_markup=main_menu())
 
 
 async def save_admin_response(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int, text: str):
