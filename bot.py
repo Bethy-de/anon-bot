@@ -14,6 +14,7 @@ Env vars:
 import hashlib
 import logging
 import os
+import re
 import sqlite3
 from datetime import datetime
 
@@ -169,7 +170,41 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
 
 
+async def save_admin_response(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int, text: str):
+    """Save an admin's typed answer to a case so the user can see it."""
+    context.user_data.pop("admin_reply_to", None)
+    r = run("SELECT * FROM cases WHERE id=?", (cid,), fetch="one")
+    if not r:
+        return await update.message.reply_text("Case not found.")
+    if r["status"] == "answered":
+        return await update.message.reply_text(
+            f"⚠️ #{cid_fmt(cid)} was already answered by another counselor. "
+            f"To overwrite it use: /reply {cid} <text>"
+        )
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (text, now, cid))
+    await update.message.reply_text(f"✅ ምላሽዎ ለ #{cid_fmt(cid)} ተልኳል።")
+    me = update.effective_user
+    for admin in ADMIN_IDS - {me.id}:  # tell the other admin(s) so nobody answers twice
+        try:
+            await context.bot.send_message(admin, f"✅ #{cid_fmt(cid)} was answered by {me.first_name}.")
+        except Exception as e:
+            log.warning("could not notify admin %s: %s", admin, e)
+
+
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Admins: a typed message is a RESPONSE (not a new concern) when they pressed
+    # "✍️ ምላሽ ስጥ" or used Telegram's Reply on a case notification.
+    if update.effective_user.id in ADMIN_IDS:
+        cid = context.user_data.get("admin_reply_to")
+        rm = update.message.reply_to_message
+        if not cid and rm and rm.text:
+            m = re.search(r"Case ID: #(\d+)", rm.text)
+            if m:
+                cid = int(m.group(1))
+        if cid:
+            return await save_admin_response(update, context, int(cid), update.message.text.strip())
+
     if context.user_data.get("state") != "awaiting_text":
         await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
         return
@@ -191,11 +226,12 @@ async def notify_admins(context, row):
         f"🆕 አዲስ ጥያቄ\n\nCase ID: #{cid_fmt(row['id'])}\n"
         f"Category: {CATEGORIES[row['category']][1]}\n"
         f"Date: {row['created_at']}\n\n{row['message']}\n\n"
-        f"/reply {row['id']} <ምላሽ>   |   /assign {row['id']} <ስም>"
+        f"👇 Press the button, or use Telegram's Reply on this message, then type your response."
     )
+    markup = kb([Btn("✍️ ምላሽ ስጥ", callback_data=f"ar:{row['id']}")])
     for admin in ADMIN_IDS:
         try:
-            await context.bot.send_message(admin, text)
+            await context.bot.send_message(admin, text, reply_markup=markup)
         except Exception as e:  # admin hasn't started the bot, etc.
             log.warning("could not notify admin %s: %s", admin, e)
 
@@ -205,6 +241,25 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     data = q.data
     ud = context.user_data
+
+    # --- admin: start / cancel answering a case
+    if data.startswith("ar:"):
+        if q.from_user.id not in ADMIN_IDS:
+            return
+        cid = int(data[3:])
+        r = run("SELECT status FROM cases WHERE id=?", (cid,), fetch="one")
+        if r and r["status"] == "answered":
+            return await q.message.reply_text(f"⚠️ #{cid_fmt(cid)} was already answered.")
+        ud.clear()
+        ud["admin_reply_to"] = cid
+        return await q.message.reply_text(
+            f"✍️ ለ #{cid_fmt(cid)} ምላሽዎን አሁን ይጻፉ። (የሚልኩት ቀጣዩ መልዕክት ለተጠቃሚው ምላሽ ይሆናል።)",
+            reply_markup=kb([Btn("❌ ሰርዝ", callback_data="arc")]),
+        )
+
+    if data == "arc":
+        ud.pop("admin_reply_to", None)
+        return await q.message.reply_text("ተሰርዟል።")
 
     if data == "home":
         return await go_home(update, context)
