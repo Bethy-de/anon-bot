@@ -1,244 +1,383 @@
 """
-Anonymous message bot for Telegram.
+ፖሊ ግቢ ጉባኤ – የምክክር እና አቅም ማጎልበቻ ቦት
+Telegram counseling bot — webhook mode for Render (python-telegram-bot v21+).
 
-- Anyone can send the bot a message (text, photo, voice, video, file, sticker...).
-- The message is copied to every admin WITHOUT revealing who sent it.
-- An admin answers by REPLYING (swipe left / "Reply") to that message.
-  The reply is delivered to the original sender, also without revealing which admin wrote it.
-
-No database is needed: the sender's ID is stored *encrypted* inside a hidden link
-on the message the admins receive, so the bot keeps working after restarts / sleeps.
+Env vars:
+  BOT_TOKEN            token from @BotFather                      (required)
+  ADMIN_IDS            comma-separated Telegram IDs of counselors (required)
+  DATABASE_URL         Postgres URL (set automatically by render.yaml).
+                       If missing, falls back to local SQLite (for testing only).
+  RENDER_EXTERNAL_URL  set automatically by Render (public https URL)
+  WEBHOOK_URL          optional override of the public base URL
+  PORT                 set automatically by Render
 """
-
-import base64
 import hashlib
-import html
 import logging
 import os
+import sqlite3
+from datetime import datetime
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from telegram import Message, MessageEntity, Update
-from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden
+from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Markup, Update
+from telegram.error import BadRequest
 from telegram.ext import (
-    Application,
-    CommandHandler,
-    ContextTypes,
-    MessageHandler,
-    filters,
+    ApplicationBuilder, CallbackQueryHandler, CommandHandler,
+    ContextTypes, MessageHandler, filters,
 )
 
-logging.basicConfig(
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("polybot")
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+PG = bool(DATABASE_URL)
+DB_PATH = os.getenv("DB_PATH", "cases.db")
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
+
+if PG:
+    import psycopg2
+    import psycopg2.extras
+
+# ---------------------------------------------------------------- texts
+T_WELCOME = (
+    "ሰላም! እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በደህና መጡ!\n\n"
+    "እዚህ ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ጥያቄዎንና ጭንቀትዎን በምሥጢር ማጋራት ይችላሉ።"
 )
-logging.getLogger("httpx").setLevel(logging.WARNING)
-log = logging.getLogger("anon-bot")
-
-# ---------------------------------------------------------------- settings
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_IDS = [
-    int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x
-]
-SECRET_KEY = os.environ.get("SECRET_KEY") or BOT_TOKEN
-
-WELCOME_TEXT = os.environ.get(
-    "WELCOME_TEXT",
-    "ሰላም፣ እንኳን ወደ ፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል በሰላም መጡ!\n\n "
-    "እርሶም እንድንመካከርበትና እንድንደጋገፍበት የምትፈልጉትን ማንኛውንም የስነ-ልቦና፣ የትምህርት ወይም የመንፈሳዊ ሕይወት ሀሳብ፣ ጥያቄና ጭንቀት እዚህ ጋ ያጋሩን። ለተነሱት ሀሳቦችና ጥያቄዎች በዚሁ ቦት በኩል ምላሽ ከመምህራኖች፣ ከስነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጠይቀን የምንሰጥ ይሆናል።\n\n"
-    "🔒 የላኪው ማንነት በቦቱ አስተዳዳሪ ጭምር አይታወቅም (Anonymously)! በዚህ መስመር የሚልኩት ሀሳብ ሙሉ በሙሉ ምሥጢራዊነቱ የተጠበቀ ነው።\n"
-    "💬 ምናልባትም ሀሳቡን በቀጥታ (በአካል ወይም በግል አካውንት) ማውራትና መመካከር ከፈለጉ፦\n"
-    "@Bethys0525 (ቤተልሔም)\n"
-    "@zelalem37 (ዘላለም) ማናገር ይችላሉ።",
+T_ASK = "እባክዎ ሊያጋሩን የሚፈልጉትን ጥያቄ፣ ችግር ወይም ሀሳብ በዝርዝር ይጻፉ።"
+T_CONFIRM = "መልዕክብዎን መላክ ይፈልጋሉ?"
+T_DONE = (
+    "መልዕክትዎ በተሳካ ሁኔታ ደርሶናል!\n\n"
+    "ጉዳይዎ በሚመለከተው አካል ታይቶ ተገቢው ምላሽ እስኪዘጋጅ ድረስ እባክዎ ትንሽ ይጠብቁ። "
+    "ምላሹ ለመዘጋጀት የተወሰነ ጊዜ ሊወስድ ይችላል።\n\n"
+    "የጥያቄዎ መለያ ቁጥር: #{cid}\n\n"
+    "በዚህ መካከል ሌላ ጥያቄ ማቅረብ ወይም የተዘጋጀልዎትን ምላሽ መመልከት ይችላሉ።"
+)
+T_PENDING = "ጥያቄዎ አሁንም በሂደት ላይ ነው። አማካሪዎቻችን ተገቢውን ምላሽ እያዘጋጁ ነው። እባክዎ ትንሽ ይጠብቁ።"
+T_RESPONSE = "📩 ለጥያቄዎ የተዘጋጀው ምላሽ:\n\n(#{cid})\n\n{resp}"
+T_NONE = "እስካሁን ያቀረቡት ጥያቄ የለም። ምክክር ለመጀመር ከታች ያለውን ቁልፍ ይጫኑ።"
+T_FB_ASK = "ለተሰጠዎት ምላሽ እንዴት አገኙት?"
+T_FB_THANKS = "ስለ አስተያየትዎ እናመሰግናለን! የሚሰጠውን አገልግሎት ለማሻሻል አስተያየትዎ ይጠቅመናል።"
+T_CONTACT = "ከአማካሪዎች ጋር በቀጥታ ለመነጋገር:\n\n• ቤተልሔም: @Bethys0525\n• ዘላለም: @zelalem37"
+# TODO: replace with the real "about" text of the department
+T_ABOUT = (
+    "ℹ️ ስለ ክፍሉ\n\n"
+    "የፖሊ ግቢ ጉባኤ የምክክር እና አቅም ማጎልበቻ ክፍል ተማሪዎች የስነ-ልቦና፣ የትምህርት እና የመንፈሳዊ ሕይወት "
+    "ጥያቄዎቻቸውን በምሥጢር እንዲያቀርቡና ከባለሙያ አማካሪዎች ምላሽ እንዲያገኙ ያግዛል።"
 )
 
-# hidden link prefix that carries the encrypted sender id
-LINK_PREFIX = "https://example.com/anon#"
+CATEGORIES = {
+    "psy": ("🧠 የስነ-ልቦና ምክክር", "የስነ-ልቦና ምክክር"),
+    "edu": ("📚 የትምህርት ምክክር", "የትምህርት ምክክር"),
+    "spi": ("✝️ መንፈሳዊ ምክክር", "መንፈሳዊ ምክክር"),
+    "oth": ("💬 ሌላ ጥያቄ / ሀሳብ", "ሌላ ጥያቄ / ሀሳብ"),
+}
 
-# ---------------------------------------------------------------- encryption
-_aes = AESGCM(hashlib.sha256(SECRET_KEY.encode()).digest())
-
-
-def encrypt_user_id(user_id: int) -> str:
-    nonce = os.urandom(12)
-    data = _aes.encrypt(nonce, user_id.to_bytes(8, "big", signed=True), None)
-    return base64.urlsafe_b64encode(nonce + data).decode().rstrip("=")
+HOME = Btn("🏠 ወደ ዋናው ገፅ ይግቡ", callback_data="home")
+CHECK = Btn("📩 የተሰጠኝን ምላሽ ይመልከቱ", callback_data="check")
 
 
-def decrypt_user_id(token: str) -> int | None:
-    try:
-        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
-        plain = _aes.decrypt(raw[:12], raw[12:], None)
-        return int.from_bytes(plain, "big", signed=True)
-    except Exception:
-        return None
-
-
-def find_sender(message: Message | None) -> int | None:
-    """Read the encrypted sender id from the hidden link in a message."""
-    if message is None:
-        return None
-    entities = list(message.entities or []) + list(message.caption_entities or [])
-    for ent in entities:
-        if ent.type == MessageEntity.TEXT_LINK and ent.url and ent.url.startswith(LINK_PREFIX):
-            return decrypt_user_id(ent.url[len(LINK_PREFIX):])
-    return None
-
-
-def is_admin(user_id: int) -> bool:
-    return user_id in ADMIN_IDS
-
-
-# ---------------------------------------------------------------- commands
-async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if is_admin(update.effective_user.id):
-        await update.effective_message.reply_text(
-            "🛡 You are an admin.\n\n"
-            "Anonymous messages will arrive here. To answer one, REPLY to it "
-            "(swipe left on it, or long-press → Reply). Text, photos, voice, "
-            "files and stickers all work."
-        )
-    else:
-        await update.effective_message.reply_text(WELCOME_TEXT)
-
-
-async def my_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        f"Your Telegram user ID is: <code>{update.effective_user.id}</code>",
-        parse_mode=ParseMode.HTML,
-    )
-
-
-# ---------------------------------------------------------------- user → admins
-CAPTIONABLE = ("photo", "video", "animation", "audio", "document", "voice")
-
-
-async def deliver_to_admin(ctx, admin_id: int, msg: Message, header: str) -> None:
-    # 1) plain text: one message with header + text
-    if msg.text:
-        combined = f"{header}\n\n{html.escape(msg.text)}"
-        if len(combined) <= 4096:
-            await ctx.bot.send_message(admin_id, combined, parse_mode=ParseMode.HTML)
-            return
-    # 2) media that supports captions: put the header in the caption
-    elif any(getattr(msg, k) for k in CAPTIONABLE):
-        caption = header + (f"\n\n{html.escape(msg.caption)}" if msg.caption else "")
-        if len(caption) <= 1024:
-            await msg.copy(admin_id, caption=caption, parse_mode=ParseMode.HTML)
-            return
-    # 3) anything else (sticker, video note, location, long text...):
-    #    header first, content attached as a reply to it
-    head = await ctx.bot.send_message(
-        admin_id,
-        f"{header}\n<i>(reply to THIS message to answer)</i>",
-        parse_mode=ParseMode.HTML,
-    )
-    await msg.copy(admin_id, reply_to_message_id=head.message_id)
-
-
-async def from_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    msg = update.effective_message
-    if not ADMIN_IDS:
-        await msg.reply_text("⚠️ This bot has no admins configured yet.")
-        return
-
-    token = encrypt_user_id(update.effective_user.id)
-    header = f'<a href="{LINK_PREFIX}{token}">አዲስ መልእክት</a>'
-
-    delivered = 0
-    for admin_id in ADMIN_IDS:
+# ---------------------------------------------------------------- db
+def run(sql, params=(), fetch=None):
+    """Run one statement on Postgres (Render) or SQLite (local). Rows come back as dicts.
+    fetch: 'one' -> row|None, 'all' -> list, None -> affected row count."""
+    if PG:
+        con = psycopg2.connect(DATABASE_URL)
         try:
-            await deliver_to_admin(ctx, admin_id, msg, header)
-            delivered += 1
-        except (Forbidden, BadRequest) as e:
-            log.warning("Could not deliver to admin %s: %s", admin_id, e)
-
-    if delivered:
-        await msg.reply_text("ሀሳብዎ/ጥያቄዎ በሙሉ ምሥጢራዊነት ደርሶናል!\n" 
-     "ከመምህራኖቻችን፣ ከሥነ-ልቦና ባለሙያዎችና ከትላልቆቻችን ጋር በመመካከር በዚሁ ቦት አማካኝነት ምላሽ እናደርስዎታለን።\n\n" 
-     "✍️ ተጨማሪ ማስታወሻ፦ የምታስታውሱት ወይም የሚጨምሩት ተጨማሪ ሐሳብ፣ ዝርዝር ነገር ወይም ጥያቄ ካለ አሁንም ቢሆን በዚሁ ቦት ላይ መላክ ይችላሉ፤ አብረን አያይዘን የምንይዘው ይሆናል።")
-    else:
-        await msg.reply_text("❌ Sorry, the message couldn't be delivered. Try again later.")
-
-
-# ---------------------------------------------------------------- admin → user
-async def from_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    msg = update.effective_message
-    admin = update.effective_user
-
-    if msg.reply_to_message is None:
-        await msg.reply_text(
-            "ℹ️ To answer someone, REPLY to their 📩 anonymous message."
-        )
-        return
-
-    user_id = find_sender(msg.reply_to_message)
-    if user_id is None:
-        await msg.reply_text(
-            "⚠️ I can't tell who sent that. Reply to the message that has the "
-            "📩 New anonymous message header."
-        )
-        return
-
+            with con, con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(sql.replace("?", "%s"), params)
+                if fetch == "one":
+                    return cur.fetchone()
+                if fetch == "all":
+                    return cur.fetchall()
+                return cur.rowcount
+        finally:
+            con.close()
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
     try:
-        await msg.copy(user_id)  # copy = the user doesn't see which admin replied
-    except Forbidden:
-        await msg.reply_text("❌ The user has blocked the bot, so the reply can't be delivered.")
-        return
-    except BadRequest as e:
-        await msg.reply_text(f"❌ Couldn't send the reply: {e.message}")
-        return
+        with con:
+            cur = con.execute(sql, params)
+            if fetch == "one":
+                r = cur.fetchone()
+                return dict(r) if r else None
+            if fetch == "all":
+                return [dict(r) for r in cur.fetchall()]
+            return cur.rowcount
+    finally:
+        con.close()
 
-    await msg.reply_text("መልእክቱ ተልኳል")
 
-    # let the other admin(s) know it's been answered, so nobody answers twice
-    token = encrypt_user_id(user_id)
-    note = (
-        f'<a href="{LINK_PREFIX}{token}">💬 {html.escape(admin.first_name)} replied '
-        f"to an anonymous message:</a>"
+def init_db():
+    pk = "SERIAL PRIMARY KEY" if PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    run(
+        f"""CREATE TABLE IF NOT EXISTS cases(
+            id {pk},
+            user_id BIGINT NOT NULL,
+            category TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            assigned_to TEXT,
+            response TEXT,
+            responded_at TEXT,
+            feedback TEXT
+        )"""
     )
-    for other in ADMIN_IDS:
-        if other == admin.id:
-            continue
+
+
+def cid_fmt(n: int) -> str:
+    return f"{n:04d}"
+
+
+# ---------------------------------------------------------------- keyboards
+def main_menu():
+    rows = [[Btn(label, callback_data=f"cat:{k}")] for k, (label, _) in CATEGORIES.items()]
+    rows.append([CHECK])
+    rows.append([Btn("👥 አማካሪዎችን ያግኙ", callback_data="contact")])
+    rows.append([Btn("ℹ️ ስለ ክፍሉ", callback_data="about")])
+    return Markup(rows)
+
+
+def kb(*rows):
+    return Markup([list(r) for r in rows])
+
+
+# ---------------------------------------------------------------- helpers
+async def show(update: Update, text: str, markup=None):
+    q = update.callback_query
+    if q:
         try:
-            head = await ctx.bot.send_message(other, note, parse_mode=ParseMode.HTML)
-            await msg.copy(other, reply_to_message_id=head.message_id)
-        except (Forbidden, BadRequest) as e:
-            log.warning("Could not notify admin %s: %s", other, e)
-
-
-# ---------------------------------------------------------------- main
-def main() -> None:
-    if not ADMIN_IDS:
-        log.warning("ADMIN_IDS is empty — set it so messages have somewhere to go.")
-
-    app = Application.builder().token(BOT_TOKEN).build()
-    private = filters.ChatType.PRIVATE
-
-    app.add_handler(CommandHandler("start", start, filters=private))
-    app.add_handler(CommandHandler("id", my_id, filters=private))
-    app.add_handler(
-        MessageHandler(private & filters.User(ADMIN_IDS) & ~filters.COMMAND, from_admin)
-    )
-    app.add_handler(MessageHandler(private & ~filters.COMMAND, from_user))
-
-    # Webhook mode on a server (Render sets RENDER_EXTERNAL_URL automatically),
-    # polling mode when you run it on your own computer for testing.
-    base_url = os.environ.get("WEBHOOK_URL") or os.environ.get("RENDER_EXTERNAL_URL")
-    if base_url:
-        path = hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:32]
-        port = int(os.environ.get("PORT", "10000"))
-        log.info("Starting in webhook mode on port %s", port)
-        app.run_webhook(
-            listen="0.0.0.0",
-            port=port,
-            url_path=path,
-            webhook_url=f"{base_url.rstrip('/')}/{path}",
-            secret_token=hashlib.sha256((SECRET_KEY + "wh").encode()).hexdigest(),
-            allowed_updates=Update.ALL_TYPES,
-        )
+            await q.edit_message_text(text, reply_markup=markup)
+        except BadRequest as e:  # e.g. "message is not modified" on refresh
+            if "not modified" not in str(e).lower():
+                await q.message.reply_text(text, reply_markup=markup)
     else:
-        log.info("Starting in polling mode")
-        app.run_polling(allowed_updates=Update.ALL_TYPES)
+        await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+def reset_state(context):
+    context.user_data.clear()
+
+
+async def go_home(update, context):
+    reset_state(context)
+    await show(update, T_WELCOME + "\n\nእባክዎ ከታች ካሉት ምርጫዎች ይምረጡ፦", main_menu())
+
+
+# ---------------------------------------------------------------- user flow
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    reset_state(context)
+    await update.effective_message.reply_text(T_WELCOME)
+    await update.effective_message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.user_data.get("state") != "awaiting_text":
+        await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+        return
+    context.user_data["draft"] = update.message.text.strip()
+    context.user_data["state"] = "confirming"
+    preview = f"📝 {CATEGORIES[context.user_data['cat']][1]}\n\n{context.user_data['draft']}\n\n— — —\n{T_CONFIRM}"
+    await update.message.reply_text(
+        preview,
+        reply_markup=kb(
+            [Btn("✅ አዎ፣ ላክ", callback_data="send")],
+            [Btn("✏️ አስተካክል", callback_data="edit"), Btn("❌ ሰርዝ", callback_data="cancel")],
+            [HOME],
+        ),
+    )
+
+
+async def notify_admins(context, row):
+    text = (
+        f"🆕 አዲስ ጥያቄ\n\nCase ID: #{cid_fmt(row['id'])}\n"
+        f"Category: {CATEGORIES[row['category']][1]}\n"
+        f"Date: {row['created_at']}\n\n{row['message']}\n\n"
+        f"/reply {row['id']} <ምላሽ>   |   /assign {row['id']} <ስም>"
+    )
+    for admin in ADMIN_IDS:
+        try:
+            await context.bot.send_message(admin, text)
+        except Exception as e:  # admin hasn't started the bot, etc.
+            log.warning("could not notify admin %s: %s", admin, e)
+
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    data = q.data
+    ud = context.user_data
+
+    if data == "home":
+        return await go_home(update, context)
+
+    if data.startswith("cat:"):
+        ud.clear()
+        ud["cat"] = data[4:]
+        ud["state"] = "awaiting_text"
+        return await show(update, T_ASK, kb([Btn("❌ ሰርዝ", callback_data="cancel")], [HOME]))
+
+    if data == "cancel":
+        return await go_home(update, context)
+
+    if data == "edit":
+        ud["state"] = "awaiting_text"
+        return await show(update, T_ASK, kb([Btn("❌ ሰርዝ", callback_data="cancel")], [HOME]))
+
+    if data == "send":
+        if not ud.get("draft") or not ud.get("cat"):
+            return await go_home(update, context)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        msg = ud["draft"]
+        if ud.get("follow_up"):
+            msg = f"(ተከታይ ምክክር ከ #{cid_fmt(ud['follow_up'])})\n\n{msg}"
+        new = run(
+            "INSERT INTO cases(user_id, category, message, created_at) VALUES (?,?,?,?) RETURNING id",
+            (q.from_user.id, ud["cat"], msg, now), fetch="one",
+        )
+        row = run("SELECT * FROM cases WHERE id=?", (new["id"],), fetch="one")
+        reset_state(context)
+        await notify_admins(context, row)
+        return await show(
+            update,
+            T_DONE.format(cid=cid_fmt(row["id"])),
+            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ምናሌ", callback_data="home")]),
+        )
+
+    if data == "check":
+        rows = run("SELECT * FROM cases WHERE user_id=? ORDER BY id DESC", (q.from_user.id,), fetch="all")
+        if not rows:
+            return await show(
+                update, T_NONE,
+                kb([Btn("📝 አዲስ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ዋና ምናሌ", callback_data="home")]),
+            )
+        answered = [r for r in rows if r["status"] == "answered"]
+        if not answered:
+            return await show(update, T_PENDING, kb([Btn("🔄 እንደገና ፈትሽ", callback_data="check")], [HOME]))
+        r = answered[0]  # latest answered response
+        extra = "\n\n⏳ ሌሎች ጥያቄዎችዎ አሁንም በሂደት ላይ ናቸው።" if any(x["status"] == "pending" for x in rows) else ""
+        return await show(
+            update,
+            T_RESPONSE.format(cid=cid_fmt(r["id"]), resp=r["response"]) + extra,
+            kb(
+                [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{r['id']}")],
+                [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{r['id']}")],
+                [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{r['id']}")],
+                [HOME],
+            ),
+        )
+
+    if data.startswith("fb:"):
+        _, kind, cid = data.split(":")
+        cid = int(cid)
+        r = run("SELECT * FROM cases WHERE id=? AND user_id=?", (cid, q.from_user.id), fetch="one")
+        if not r:
+            return await go_home(update, context)
+        run("UPDATE cases SET feedback=? WHERE id=?", (kind, cid))
+        if kind == "more":
+            ud.clear()
+            ud.update(cat=r["category"], state="awaiting_text", follow_up=cid)
+            return await show(update, T_ASK, kb([Btn("❌ ሰርዝ", callback_data="cancel")], [HOME]))
+        return await show(update, T_FB_THANKS, kb([Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [HOME]))
+
+    if data == "contact":
+        return await show(update, T_CONTACT, kb([HOME]))
+
+    if data == "about":
+        return await show(update, T_ABOUT, kb([HOME]))
+
+
+# ---------------------------------------------------------------- admin
+def admin_only(fn):
+    async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if update.effective_user.id not in ADMIN_IDS:
+            return  # silently ignore non-admins
+        return await fn(update, context)
+    return wrapper
+
+
+@admin_only
+async def cmd_pending(update, context):
+    rows = run("SELECT * FROM cases WHERE status='pending' ORDER BY id", fetch="all")
+    if not rows:
+        return await update.message.reply_text("ምንም በመጠባበቅ ላይ ያለ ጥያቄ የለም።")
+    lines = [
+        f"#{cid_fmt(r['id'])} | {CATEGORIES[r['category']][1]} | {r['created_at']}"
+        f"{' | → ' + r['assigned_to'] if r['assigned_to'] else ''}\n   {r['message'][:80]}"
+        for r in rows
+    ]
+    await update.message.reply_text("⏳ Pending concerns:\n\n" + "\n\n".join(lines) + "\n\nOpen one: /case <id>")
+
+
+@admin_only
+async def cmd_case(update, context):
+    if not context.args or not context.args[0].isdigit():
+        return await update.message.reply_text("Usage: /case <id>")
+    r = run("SELECT * FROM cases WHERE id=?", (int(context.args[0]),), fetch="one")
+    if not r:
+        return await update.message.reply_text("Case not found.")
+    await update.message.reply_text(
+        f"Case #{cid_fmt(r['id'])}\nCategory: {CATEGORIES[r['category']][1]}\nDate: {r['created_at']}\n"
+        f"Status: {r['status']}\nAssigned: {r['assigned_to'] or '-'}\nFeedback: {r['feedback'] or '-'}\n\n"
+        f"{r['message']}\n\nResponse: {r['response'] or '-'}"
+    )
+
+
+@admin_only
+async def cmd_assign(update, context):
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        return await update.message.reply_text("Usage: /assign <id> <counselor name>")
+    cid, name = int(context.args[0]), " ".join(context.args[1:])
+    n = run("UPDATE cases SET assigned_to=? WHERE id=?", (name, cid))
+    await update.message.reply_text(f"#{cid_fmt(cid)} → {name}" if n else "Case not found.")
+
+
+@admin_only
+async def cmd_reply(update, context):
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        return await update.message.reply_text("Usage: /reply <id> <response text>")
+    cid = int(context.args[0])
+    text = update.message.text.split(None, 2)[2]
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    n = run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (text, now, cid))
+    await update.message.reply_text(
+        f"✅ Response saved for #{cid_fmt(cid)}. The user will see it under 📩 የተሰጠኝን ምላሽ ይመልከቱ."
+        if n else "Case not found."
+    )
+
+
+# ---------------------------------------------------------------- main (webhook)
+def main():
+    token = os.environ["BOT_TOKEN"]
+    base_url = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if not base_url:
+        raise SystemExit("Set WEBHOOK_URL (or deploy on Render, which sets RENDER_EXTERNAL_URL).")
+    if not PG:
+        log.warning("DATABASE_URL not set — using local SQLite; data will NOT survive a Render redeploy.")
+
+    init_db()
+
+    # Secret URL path + Telegram secret header, both derived from the token (no extra env var needed)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    url_path = f"hook-{digest[:32]}"
+    secret_token = digest[32:]
+
+    app = ApplicationBuilder().token(token).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("pending", cmd_pending))
+    app.add_handler(CommandHandler("case", cmd_case))
+    app.add_handler(CommandHandler("assign", cmd_assign))
+    app.add_handler(CommandHandler("reply", cmd_reply))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, on_text))
+
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=int(os.getenv("PORT", "10000")),
+        url_path=url_path,
+        webhook_url=f"{base_url}/{url_path}",
+        secret_token=secret_token,
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=False,
+    )
 
 
 if __name__ == "__main__":
