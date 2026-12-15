@@ -18,7 +18,7 @@ import re
 import sqlite3
 from datetime import datetime
 
-from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Markup, Update
+from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Markup, MessageEntity, Update
 from telegram.error import BadRequest
 from telegram.ext import (
     ApplicationBuilder, CallbackQueryHandler, CommandHandler,
@@ -57,7 +57,7 @@ T_WELCOME = (
    
 )
 T_ASK = "እባክዎ ሊያጋሩን የሚፈልጉትን ጥያቄ፣ ችግር ወይም ሀሳብ በዝርዝር ይጻፉ።"
-T_CONFIRM = "መልዕክትዎን መላክ ይፈልጋሉ?"
+T_CONFIRM = "መልዕክብዎን መላክ ይፈልጋሉ?"
 T_DONE = (
     "መልዕክትዎ በተሳካ ሁኔታ ደርሶናል!\n\n"
     "ጉዳይዎ በሚመለከተው አካል ታይቶ ተገቢው ምላሽ እስኪዘጋጅ ድረስ እባክዎ ትንሽ ይጠብቁ። "
@@ -188,36 +188,93 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("Main Menu", reply_markup=main_menu())
 
 
-async def save_admin_response(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int, text: str):
+def admin_reply_case_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cid = context.user_data.get("admin_reply_to")
+    reply = update.message.reply_to_message
+    reply_text = (reply.text or reply.caption) if reply else None
+    if not cid and reply_text:
+        match = re.search(r"(?:Case ID: #|Counselor response for #)(\d+)", reply_text)
+        if match:
+            cid = int(match.group(1))
+    return cid
+
+
+async def save_admin_response(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    cid: int,
+    text: str,
+    *,
+    media_label=None,
+    media_chat_id=None,
+    media_message_id=None,
+    entities=None,
+):
     """Append an admin response to a case and share it with the sender and other admins."""
     context.user_data.pop("admin_reply_to", None)
     r = run("SELECT * FROM cases WHERE id=?", (cid,), fetch="one")
     if not r:
         return await update.message.reply_text("Case not found.")
+    response_text = text or (f"[{media_label} message]" if media_label else "")
+    if media_label and text:
+        response_text = f"{text}\n[{media_label} message]"
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    response = f"{r['response']}\n\n---\n{text}" if r["response"] else text
+    response = f"{r['response']}\n\n---\n{response_text}" if r["response"] else response_text
     run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (response, now, cid))
     await update.message.reply_text(f"✅ ምላሽዎ ለ #{cid_fmt(cid)} ተልኳል።")
     me = update.effective_user
     try:
-        await context.bot.send_message(
-            r["user_id"],
-            T_RESPONSE.format(cid=cid_fmt(cid), resp=text),
-            reply_markup=kb(
-                [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{cid}")],
-                [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{cid}")],
-                [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{cid}")],
-            ),
+        markup = kb(
+            [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{cid}")],
+            [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{cid}")],
+            [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{cid}")],
         )
+        if media_message_id is not None:
+            await context.bot.send_message(
+                r["user_id"],
+                T_RESPONSE.format(cid=cid_fmt(cid), resp=response_text),
+            )
+            await context.bot.copy_message(
+                chat_id=r["user_id"],
+                from_chat_id=media_chat_id,
+                message_id=media_message_id,
+                reply_markup=markup,
+            )
+        else:
+            response_prefix = T_RESPONSE.format(cid=cid_fmt(cid), resp="")
+            response_entities = [
+                MessageEntity(
+                    entity.type,
+                    entity.offset + len(response_prefix),
+                    entity.length,
+                    url=entity.url,
+                    user=entity.user,
+                    language=entity.language,
+                    custom_emoji_id=entity.custom_emoji_id,
+                )
+                for entity in entities or ()
+            ]
+            await context.bot.send_message(
+                r["user_id"],
+                T_RESPONSE.format(cid=cid_fmt(cid), resp=text),
+                reply_markup=markup,
+                entities=response_entities,
+            )
     except Exception as e:
         log.warning("could not deliver response for case %s to sender: %s", cid, e)
     for admin in ADMIN_IDS - {me.id}:
         try:
             await context.bot.send_message(
                 admin,
-                f"🗣️ Counselor response for #{cid_fmt(cid)}:\n\n{text}",
+                f"🗣️ Counselor response for #{cid_fmt(cid)}:\n\n{response_text}",
                 reply_markup=kb([Btn("✍️ ተጨማሪ ምላሽ ስጥ", callback_data=f"ar:{cid}")]),
             )
+            if media_message_id is not None:
+                await context.bot.copy_message(
+                    chat_id=admin,
+                    from_chat_id=media_chat_id,
+                    message_id=media_message_id,
+                )
         except Exception as e:
             log.warning("could not share response for case %s with admin %s: %s", cid, admin, e)
 
@@ -226,17 +283,18 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Admins: a typed message is a RESPONSE (not a new concern) when they pressed
     # "✍️ ምላሽ ስጥ" or used Telegram's Reply on a case notification.
     if update.effective_user.id in ADMIN_IDS:
-        cid = context.user_data.get("admin_reply_to")
-        rm = update.message.reply_to_message
-        if not cid and rm and rm.text:
-            m = re.search(r"Case ID: #(\d+)", rm.text)
-            if m:
-                cid = int(m.group(1))
+        cid = admin_reply_case_id(update, context)
         if cid:
-            return await save_admin_response(update, context, int(cid), update.message.text.strip())
+            return await save_admin_response(
+                update,
+                context,
+                int(cid),
+                update.message.text.strip(),
+                entities=update.message.entities,
+            )
 
     if context.user_data.get("state") != "awaiting_text":
-        await update.message.reply_text("ዋና ማውጫ፦", reply_markup=main_menu())
+        await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
         return
     context.user_data["draft"] = update.message.text.strip()
     context.user_data["state"] = "confirming"
@@ -253,8 +311,26 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id in ADMIN_IDS:
-        if context.user_data.get("admin_reply_to"):
-            return await update.message.reply_text("Please send your response as text.")
+        cid = admin_reply_case_id(update, context)
+        if cid:
+            message = update.message
+            if message.video or message.video_note or message.animation:
+                media_label = "Video"
+            elif message.audio or message.voice:
+                media_label = "Audio"
+            elif message.photo:
+                media_label = "Image"
+            else:
+                media_label = "File"
+            return await save_admin_response(
+                update,
+                context,
+                int(cid),
+                message.caption or "",
+                media_label=media_label,
+                media_chat_id=message.chat_id,
+                media_message_id=message.message_id,
+            )
         return await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
     if context.user_data.get("state") != "awaiting_text":
         await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
@@ -371,7 +447,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await show(
             update,
             T_DONE.format(cid=cid_fmt(row["id"])),
-            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ማውጫ", callback_data="home")]),
+            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ምናሌ", callback_data="home")]),
         )
 
     if data == "check":
