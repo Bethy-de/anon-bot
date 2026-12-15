@@ -371,7 +371,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await show(
             update,
             T_DONE.format(cid=cid_fmt(row["id"])),
-            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ምናሌ", callback_data="home")]),
+            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ማውጫ", callback_data="home")]),
         )
 
     if data == "check":
