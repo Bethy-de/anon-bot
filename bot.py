@@ -236,7 +236,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return await save_admin_response(update, context, int(cid), update.message.text.strip())
 
     if context.user_data.get("state") != "awaiting_text":
-        await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+        await update.message.reply_text("ዋና ማውጫ፦", reply_markup=main_menu())
         return
     context.user_data["draft"] = update.message.text.strip()
     context.user_data["state"] = "confirming"
