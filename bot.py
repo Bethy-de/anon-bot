@@ -87,6 +87,10 @@ CATEGORIES = {
 
 HOME = Btn("🏠 ወደ ዋናው ገፅ ይግቡ", callback_data="home")
 CHECK = Btn("📩 የተሰጠኝን ምላሽ ይመልከቱ", callback_data="check")
+MEDIA_FILTER = (
+    filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.VOICE
+    | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.ALL
+)
 
 
 # ---------------------------------------------------------------- db
@@ -185,25 +189,37 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def save_admin_response(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int, text: str):
-    """Save an admin's typed answer to a case so the user can see it."""
+    """Append an admin response to a case and share it with the sender and other admins."""
     context.user_data.pop("admin_reply_to", None)
     r = run("SELECT * FROM cases WHERE id=?", (cid,), fetch="one")
     if not r:
         return await update.message.reply_text("Case not found.")
-    if r["status"] == "answered":
-        return await update.message.reply_text(
-            f"⚠️ #{cid_fmt(cid)} was already answered by another counselor. "
-            f"To overwrite it use: /reply {cid} <text>"
-        )
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (text, now, cid))
+    response = f"{r['response']}\n\n---\n{text}" if r["response"] else text
+    run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (response, now, cid))
     await update.message.reply_text(f"✅ ምላሽዎ ለ #{cid_fmt(cid)} ተልኳል።")
     me = update.effective_user
-    for admin in ADMIN_IDS - {me.id}:  # tell the other admin(s) so nobody answers twice
+    try:
+        await context.bot.send_message(
+            r["user_id"],
+            T_RESPONSE.format(cid=cid_fmt(cid), resp=text),
+            reply_markup=kb(
+                [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{cid}")],
+                [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{cid}")],
+                [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{cid}")],
+            ),
+        )
+    except Exception as e:
+        log.warning("could not deliver response for case %s to sender: %s", cid, e)
+    for admin in ADMIN_IDS - {me.id}:
         try:
-            await context.bot.send_message(admin, f"✅ #{cid_fmt(cid)} was answered by {me.first_name}.")
+            await context.bot.send_message(
+                admin,
+                f"🗣️ Counselor response for #{cid_fmt(cid)}:\n\n{text}",
+                reply_markup=kb([Btn("✍️ ተጨማሪ ምላሽ ስጥ", callback_data=f"ar:{cid}")]),
+            )
         except Exception as e:
-            log.warning("could not notify admin %s: %s", admin, e)
+            log.warning("could not share response for case %s with admin %s: %s", cid, admin, e)
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -235,7 +251,44 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def notify_admins(context, row):
+async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id in ADMIN_IDS:
+        if context.user_data.get("admin_reply_to"):
+            return await update.message.reply_text("Please send your response as text.")
+        return await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+    if context.user_data.get("state") != "awaiting_text":
+        await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+        return
+
+    message = update.message
+    if message.photo:
+        media_type = "Image"
+    elif message.video or message.video_note or message.animation:
+        media_type = "Video"
+    elif message.audio or message.voice:
+        media_type = "Audio"
+    else:
+        media_type = "File"
+    caption = message.caption or ""
+    draft = f"[{media_type}]" + (f"\n\n{caption}" if caption else "")
+    context.user_data.update(
+        draft=draft,
+        media_message_id=message.message_id,
+        media_chat_id=message.chat_id,
+        state="confirming",
+    )
+    preview = f"📝 {CATEGORIES[context.user_data['cat']][1]}\n\n{draft}\n\n— — —\n{T_CONFIRM}"
+    await message.reply_text(
+        preview,
+        reply_markup=kb(
+            [Btn("✅ አዎ፣ ላክ", callback_data="send")],
+            [Btn("✏️ አስተካክል", callback_data="edit"), Btn("❌ ሰርዝ", callback_data="cancel")],
+            [HOME],
+        ),
+    )
+
+
+async def notify_admins(context, row, media_chat_id=None, media_message_id=None):
     text = (
         f"🆕 አዲስ ጥያቄ\n\nCase ID: #{cid_fmt(row['id'])}\n"
         f"Category: {CATEGORIES[row['category']][1]}\n"
@@ -246,6 +299,12 @@ async def notify_admins(context, row):
     for admin in ADMIN_IDS:
         try:
             await context.bot.send_message(admin, text, reply_markup=markup)
+            if media_message_id is not None:
+                await context.bot.copy_message(
+                    chat_id=admin,
+                    from_chat_id=media_chat_id,
+                    message_id=media_message_id,
+                )
         except Exception as e:  # admin hasn't started the bot, etc.
             log.warning("could not notify admin %s: %s", admin, e)
 
@@ -261,19 +320,19 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if q.from_user.id not in ADMIN_IDS:
             return
         cid = int(data[3:])
-        r = run("SELECT status FROM cases WHERE id=?", (cid,), fetch="one")
-        if r and r["status"] == "answered":
-            return await q.message.reply_text(f"⚠️ #{cid_fmt(cid)} was already answered.")
+        r = run("SELECT id FROM cases WHERE id=?", (cid,), fetch="one")
+        if not r:
+            return await q.message.reply_text("Case not found.")
         ud.clear()
         ud["admin_reply_to"] = cid
         return await q.message.reply_text(
-            f"✍️ ለ #{cid_fmt(cid)} ምላሽዎን አሁን ይጻፉ። (የሚልኩት ቀጣዩ መልዕክት ለተጠቃሚው ምላሽ ይሆናል።)",
+            f"✍️ ለ #{cid_fmt(cid)} ምላሽዎን አሁን ይጻፉ። (ተጨማሪ ምላሽ ለመላክ ይህን ቁልፍ እንደገና ይጫኑ።)",
             reply_markup=kb([Btn("❌ ሰርዝ", callback_data="arc")]),
         )
 
     if data == "arc":
         ud.pop("admin_reply_to", None)
-        return await q.message.reply_text("ተሰርዟል።")
+        return await q.edit_message_text("ተሰርዟል።")
 
     if data == "home":
         return await go_home(update, context)
@@ -289,6 +348,8 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "edit":
         ud["state"] = "awaiting_text"
+        ud.pop("media_chat_id", None)
+        ud.pop("media_message_id", None)
         return await show(update, T_ASK, kb([Btn("❌ ሰርዝ", callback_data="cancel")], [HOME]))
 
     if data == "send":
@@ -303,8 +364,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             (q.from_user.id, ud["cat"], msg, now), fetch="one",
         )
         row = run("SELECT * FROM cases WHERE id=?", (new["id"],), fetch="one")
+        media_chat_id = ud.get("media_chat_id")
+        media_message_id = ud.get("media_message_id")
         reset_state(context)
-        await notify_admins(context, row)
+        await notify_admins(context, row, media_chat_id, media_message_id)
         return await show(
             update,
             T_DONE.format(cid=cid_fmt(row["id"])),
@@ -321,15 +384,38 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answered = [r for r in rows if r["status"] == "answered"]
         if not answered:
             return await show(update, T_PENDING, kb([Btn("🔄 እንደገና ፈትሽ", callback_data="check")], [HOME]))
-        r = answered[0]  # latest answered response
-        extra = "\n\n⏳ ሌሎች ጥያቄዎችዎ አሁንም በሂደት ላይ ናቸው።" if any(x["status"] == "pending" for x in rows) else ""
+        lines = [
+            f"#{cid_fmt(r['id'])} — {'✅ ምላሽ ተሰጥቷል' if r['status'] == 'answered' else '⏳ በመጠባበቅ ላይ'}"
+            for r in rows
+        ]
+        buttons = [
+            [Btn(f"📩 የ #{cid_fmt(r['id'])} ምላሽ ይመልከቱ", callback_data=f"case:{r['id']}")]
+            for r in answered
+        ]
+        buttons.extend(
+            [[Btn("🔄 እንደገና ፈትሽ", callback_data="check")], [HOME]]
+        )
         return await show(
             update,
-            T_RESPONSE.format(cid=cid_fmt(r["id"]), resp=r["response"]) + extra,
+            "📋 ጥያቄዎችዎ እና ምላሾቻቸው:\n\n" + "\n".join(lines),
+            Markup(buttons),
+        )
+
+    if data.startswith("case:"):
+        cid = int(data[5:])
+        r = run("SELECT * FROM cases WHERE id=? AND user_id=?", (cid, q.from_user.id), fetch="one")
+        if not r:
+            return await go_home(update, context)
+        if r["status"] != "answered":
+            return await show(update, T_PENDING, kb([Btn("🔄 እንደገና ፈትሽ", callback_data="check")], [HOME]))
+        return await show(
+            update,
+            T_RESPONSE.format(cid=cid_fmt(cid), resp=r["response"]),
             kb(
-                [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{r['id']}")],
-                [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{r['id']}")],
-                [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{r['id']}")],
+                [Btn("👍 ጠቃሚ ነበር", callback_data=f"fb:good:{cid}")],
+                [Btn("👎 በቂ አልነበረም", callback_data=f"fb:bad:{cid}")],
+                [Btn("💬 ተጨማሪ ምክክር እፈልጋለሁ", callback_data=f"fb:more:{cid}")],
+                [Btn("🔙 ወደ ጥያቄዎቼ ተመለስ", callback_data="check")],
                 [HOME],
             ),
         )
@@ -414,12 +500,7 @@ async def cmd_reply(update, context):
         return await update.message.reply_text("Usage: /reply <id> <response text>")
     cid = int(context.args[0])
     text = update.message.text.split(None, 2)[2]
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    n = run("UPDATE cases SET response=?, status='answered', responded_at=? WHERE id=?", (text, now, cid))
-    await update.message.reply_text(
-        f"✅ Response saved for #{cid_fmt(cid)}. The user will see it under 📩 የተሰጠኝን ምላሽ ይመልከቱ."
-        if n else "Case not found."
-    )
+    await save_admin_response(update, context, cid, text)
 
 
 # ---------------------------------------------------------------- main (webhook)
@@ -446,6 +527,7 @@ def main():
     app.add_handler(CommandHandler("reply", cmd_reply))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, on_text))
+    app.add_handler(MessageHandler(MEDIA_FILTER & filters.ChatType.PRIVATE, on_media))
 
     app.run_webhook(
         listen="0.0.0.0",
