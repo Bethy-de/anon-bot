@@ -57,7 +57,7 @@ T_WELCOME = (
    
 )
 T_ASK = "እባክዎ ሊያጋሩን የሚፈልጉትን ጥያቄ፣ ችግር ወይም ሀሳብ በዝርዝር ይጻፉ።"
-T_CONFIRM = "መልዕክብዎን መላክ ይፈልጋሉ?"
+T_CONFIRM = "መልዕክትዎን መላክ ይፈልጋሉ?"
 T_DONE = (
     "መልዕክትዎ በተሳካ ሁኔታ ደርሶናል!\n\n"
     "ጉዳይዎ በሚመለከተው አካል ታይቶ ተገቢው ምላሽ እስኪዘጋጅ ድረስ እባክዎ ትንሽ ይጠብቁ። "
@@ -333,7 +333,7 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
     if context.user_data.get("state") != "awaiting_text":
-        await update.message.reply_text("ዋና ምናሌ፦", reply_markup=main_menu())
+        await update.message.reply_text("ዋና ማውጫ፦", reply_markup=main_menu())
         return
 
     message = update.message
@@ -447,7 +447,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await show(
             update,
             T_DONE.format(cid=cid_fmt(row["id"])),
-            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ምናሌ", callback_data="home")]),
+            kb([CHECK], [Btn("📝 ሌላ ጥያቄ አቅርብ", callback_data="home")], [Btn("🏠 ወደ ዋናው ማውጫ", callback_data="home")]),
         )
 
     if data == "check":
